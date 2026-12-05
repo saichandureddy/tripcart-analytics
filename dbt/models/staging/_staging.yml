@@ -1,0 +1,77 @@
+version: 2
+
+models:
+  - name: stg_customers
+    columns:
+      - name: customer_id
+        data_tests:
+          - unique
+          - not_null
+      - name: loyalty_tier
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['gold','silver','basic']
+      - name: marketing_opt_in
+        data_tests:
+          - not_null
+      - name: country_code
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
+      - name: email
+        data_tests:
+          - not_null
+      - name: first_name
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
+      - name: home_airport
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
+  - name: stg_bookings
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "travel_end_date >= travel_start_date"
+    columns:
+      - name: booking_id
+        data_tests:
+          - unique
+          - not_null
+      - name: booking_ref
+        data_tests:
+          - not_null
+          - unique
+      - name: customer_id
+        data_tests:
+          - not_null
+      - name: travel_start_date
+        data_tests:
+          - not_null
+      - name: travel_end_date
+        data_tests:
+          - not_null
+      - name: booking_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['flight','hotel']
+      - name: booking_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['completed','confirmed','cancelled']
+      - name: currency_code
+        data_tests:
+          - not_null
+      - name: total_booking_amount
+        data_tests:
+          - not_null
