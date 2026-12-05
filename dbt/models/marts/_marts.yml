@@ -27,6 +27,9 @@ models:
               arguments:
                 to: ref('dim_date')
                 field: date_day
+      - name: order_total_usd
+        data_tests:
+          - not_null
   - name: dim_products
     columns:
       - name: product_id
@@ -76,6 +79,9 @@ models:
               arguments:
                 to: ref('dim_date')
                 field:  date_day
+      - name: line_total_usd
+        data_tests:
+          - not_null
   - name: fct_bookings
     columns:
       - name: booking_id
@@ -116,6 +122,9 @@ models:
               arguments:
                 to: ref('dim_date')
                 field:  date_day
+      - name: total_booking_amount_usd
+        data_tests:
+          - not_null
   - name: fct_payments
     columns:
       - name: payment_id
@@ -136,6 +145,9 @@ models:
               arguments:
                 to: ref('dim_date')
                 field:  date_day
+      - name: signed_amount_usd
+        data_tests:
+          - not_null
   - name: fct_sessions
     columns:
       - name: session_id
