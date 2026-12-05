@@ -1,0 +1,84 @@
+version: 2
+
+models:
+  - name: int_customers_deduplicated
+    columns:
+      - name: customer_id
+        data_tests:
+          - unique
+          - not_null
+      - name: email
+        data_tests:
+          - not_null
+      - name: master_customer_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_customers_deduplicated')
+                field: customer_id
+  - name: int_shop_orders_enriched
+    data_tests:
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model:  ref('stg_shop_orders')
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "order_total >= 0"
+    columns:
+      - name: order_id
+        data_tests:
+          - unique
+          - not_null
+      - name: master_customer_id
+        data_tests:
+          - not_null
+  - name: int_sessions
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "session_ended_at >= session_started_at"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "number_of_events > 0"
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "customer_id is null or master_customer_id is not null"
+    
+    columns:
+      - name: session_id
+        data_tests:
+          - unique
+          - not_null
+      - name: anonymous_id
+        data_tests:
+          - not_null
+  - name: int_fx_rates_to_usd
+    data_tests:
+      # one row per day per currency
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - rate_date
+              - currency_code
+      # a rate of 0 or below would break every conversion
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "usd_per_unit > 0"
+      # 1 dollar is always worth 1 dollar
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "currency_code <> 'USD' or usd_per_unit = 1"
+    columns:
+      - name: rate_date
+        data_tests:
+          - not_null
+      - name: currency_code
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['EUR', 'USD', 'GBP', 'INR']
+      - name: usd_per_unit
+        data_tests:
+          - not_null
