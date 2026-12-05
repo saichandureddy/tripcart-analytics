@@ -75,3 +75,82 @@ models:
       - name: total_booking_amount
         data_tests:
           - not_null
+  - name: stg_products
+    columns:
+      - name: product_id
+        data_tests:
+          - unique
+          - not_null
+      - name: sku
+        data_tests:
+          - unique
+          - not_null
+      - name: list_price_eur
+        data_tests:
+          - not_null
+      - name: is_active
+        data_tests:
+          - not_null
+  - name: stg_shop_orders
+    columns:
+      - name: order_id
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_id
+        data_tests:
+          - not_null
+      - name: currency_code
+        data_tests:
+          - not_null
+      - name: shipping_fee
+        data_tests:
+          - not_null
+      - name: shipping_country
+        data_tests:
+          - not_null
+      - name: shop_order_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['placed','shipped','refunded','cancelled','delivered']
+  - name: stg_order_items
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - order_id
+              - line_no
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "quantity > 0"
+    columns:
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_shop_orders')
+                field:  order_id
+      - name: line_no
+        data_tests:
+          - not_null
+      - name: product_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_products')
+                field:  product_id
+      - name: quantity
+        data_tests:
+          - not_null
+      - name: unit_price
+        data_tests:
+          - not_null
+      - name: discount_amount
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
