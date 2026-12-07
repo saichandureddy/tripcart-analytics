@@ -167,3 +167,9 @@ models:
               arguments:
                 to: ref('dim_date')
                 field: date_day
+      - name: loyalty_tier_at_booking
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['basic', 'silver', 'gold', 'unknown']
