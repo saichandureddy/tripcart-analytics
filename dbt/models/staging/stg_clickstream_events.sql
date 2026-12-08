@@ -38,5 +38,8 @@ deduplicated as (
 select * from deduplicated
 where row_num = 1
 {% if is_incremental() %}
-  and event_id not in (select event_id from {{ this }})   -- skip event_ids that are already in the table
+  and not exists (
+      select 1 from {{ this }} as existing
+      where existing.event_id = deduplicated.event_id
+  )
 {% endif %}
