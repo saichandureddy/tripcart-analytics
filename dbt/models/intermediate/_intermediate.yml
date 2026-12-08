@@ -82,3 +82,14 @@ models:
       - name: usd_per_unit
         data_tests:
           - not_null
+  - name: int_fx_rates_filled
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - rate_date
+              - currency_code
+    columns:
+      - name: usd_per_unit
+        data_tests:
+          - not_null
