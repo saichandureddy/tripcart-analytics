@@ -1,0 +1,256 @@
+version: 2
+
+models:
+  - name: stg_customers
+    columns:
+      - name: customer_id
+        data_tests:
+          - unique
+          - not_null
+      - name: loyalty_tier
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['gold','silver','basic']
+      - name: marketing_opt_in
+        data_tests:
+          - not_null
+      - name: country_code
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
+      - name: email
+        data_tests:
+          - not_null
+      - name: first_name
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
+      - name: home_airport
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
+  - name: stg_bookings
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "travel_end_date >= travel_start_date"
+    columns:
+      - name: booking_id
+        data_tests:
+          - unique
+          - not_null
+      - name: booking_ref
+        data_tests:
+          - not_null
+          - unique
+      - name: customer_id
+        data_tests:
+          - not_null
+      - name: travel_start_date
+        data_tests:
+          - not_null
+      - name: travel_end_date
+        data_tests:
+          - not_null
+      - name: booking_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['flight','hotel']
+      - name: booking_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['completed','confirmed','cancelled']
+      - name: currency_code
+        data_tests:
+          - not_null
+      - name: total_booking_amount
+        data_tests:
+          - not_null
+  - name: stg_products
+    columns:
+      - name: product_id
+        data_tests:
+          - unique
+          - not_null
+      - name: sku
+        data_tests:
+          - unique
+          - not_null
+      - name: list_price_eur
+        data_tests:
+          - not_null
+      - name: is_active
+        data_tests:
+          - not_null
+  - name: stg_shop_orders
+    columns:
+      - name: order_id
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_id
+        data_tests:
+          - not_null
+      - name: currency_code
+        data_tests:
+          - not_null
+      - name: shipping_fee
+        data_tests:
+          - not_null
+      - name: shipping_country
+        data_tests:
+          - not_null
+      - name: shop_order_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['placed','shipped','refunded','cancelled','delivered']
+  - name: stg_order_items
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - order_id
+              - line_no
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "quantity > 0"
+    columns:
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_shop_orders')
+                field:  order_id
+      - name: line_no
+        data_tests:
+          - not_null
+      - name: product_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_products')
+                field:  product_id
+      - name: quantity
+        data_tests:
+          - not_null
+      - name: unit_price
+        data_tests:
+          - not_null
+      - name: discount_amount
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
+  - name: stg_payments
+    data_tests:
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "(booking_id is null) <> (order_id is null)" 
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "payment_amount > 0"
+    columns:
+      - name: payment_id
+        data_tests:
+          - unique
+          - not_null
+      - name: booking_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_bookings')
+                field:  booking_id
+      - name: order_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_shop_orders')
+                field:  order_id
+      - name: payment_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['charge','refund']
+      - name: payment_method
+        data_tests: 
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['paypal','card']
+      - name: payment_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['succeeded','failed']
+      - name: currency_code
+        data_tests:
+          - not_null
+      - name: payment_amount
+        data_tests:
+          - not_null
+  - name: stg_fx_rates
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - conversion_rate_date
+              - base_currency
+              - quote_currency
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "base_to_quote_conversion_rate > 0"
+    columns:
+      - name: conversion_rate_date
+        data_tests:
+          - not_null
+      - name: base_currency
+        data_tests:
+          - not_null
+      - name: quote_currency
+        data_tests:
+          - not_null
+      - name: base_to_quote_conversion_rate
+        data_tests:
+          - not_null
+  - name: stg_clickstream_events
+    columns:
+      - name: event_id
+        data_tests:
+          - unique
+          - not_null
+      - name: event_at
+        data_tests:
+          - not_null
+      - name: session_id
+        data_tests:
+          - not_null
+      - name: event_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['add_to_cart','begin_checkout','flight_view','hotel_view','page_view','product_view','purchase','search','view_cart']
+      - name: anonymous_id
+        data_tests:
+          - not_null
+      - name: device
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['app','desktop','mobile','tablet']

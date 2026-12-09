@@ -5,7 +5,10 @@ customers as (
     select * from {{ref('int_customers_deduplicated')}}
 ),
 fx as (
-    select * from {{ref('int_fx_rates_to_usd')}}
+    select * from {{ref('int_fx_rates_filled')}}
+),
+customers_snap as (
+    select * from {{ref('customers_snapshot')}}
 ),
 final as (
     select booking_details.booking_id as booking_id,
@@ -19,6 +22,7 @@ final as (
     booking_details.travel_end_date::date as travel_end_date,
     booking_details.travellers as no_of_travellers,
     booking_details.channel as channel,
+    coalesce(customers_snap.loyalty_tier, 'unknown') as loyalty_tier_at_booking,
     booking_details.booking_payment_method as booking_payment_method,
     booking_details.booking_status as booking_status,
     booking_details.booked_at::date as booking_date,
@@ -30,6 +34,10 @@ final as (
     from booking_details
     left join customers on
     customers.customer_id=booking_details.customer_id
+    left join customers_snap on
+    booking_details.customer_id=customers_snap.customer_id
+    and booking_details.booked_at >= customers_snap.dbt_valid_from
+    and booking_details.booked_at < customers_snap.dbt_valid_to
     left join fx
     on fx.rate_date=booking_details.booked_at::date
     AND fx.currency_code=booking_details.currency_code

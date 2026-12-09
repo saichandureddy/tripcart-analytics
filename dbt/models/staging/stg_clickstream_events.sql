@@ -1,5 +1,10 @@
+{{ config(materialized='incremental', incremental_strategy='append') }}
+
 with source as (
-    select * from {{source('tripcart_raw','clickstream_events')}}
+    select * from {{ source('tripcart_raw', 'clickstream_events') }}
+    {% if is_incremental() %}
+    where _loaded_at > (select max(_loaded_at) from {{ this }})    -- only rows loaded after the newest one already in the table
+    {% endif %}
 ),
 
 renamed as (
@@ -30,4 +35,11 @@ deduplicated as (
     from renamed
 )
 
-select * from deduplicated where row_num = 1
+select * from deduplicated
+where row_num = 1
+{% if is_incremental() %}
+  and not exists (
+      select 1 from {{ this }} as existing
+      where existing.event_id = deduplicated.event_id
+  )
+{% endif %}

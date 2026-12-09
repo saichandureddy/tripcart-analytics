@@ -11,7 +11,7 @@ customers as (
     select * from {{ref('int_customers_deduplicated')}}
 ),
 fx as (
-    select * from {{ref('int_fx_rates_to_usd')}}
+    select * from {{ref('int_fx_rates_filled')}}
 ),
 final as (
     select payments.payment_id as payment_id,

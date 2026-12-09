@@ -42,8 +42,9 @@ x-airflow-common: &airflow-common
     MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     MINIO_BUCKET: ${MINIO_BUCKET}
     PYTHONDONTWRITEBYTECODE: "1"
-    # dbt (milestone 3). The project and profiles.yml live in dbt/, which is
-    # mounted read-only, so dbt writes its build output to /tmp instead.
+    # dbt (milestone 3). The project and profiles.yml live in dbt/. dbt writes
+    # its build output, logs and downloaded packages to /tmp, so they stay out
+    # of Git.
     DBT_PROFILES_DIR: /opt/tripcart/dbt
     DBT_PROJECT_DIR: /opt/tripcart/dbt
     DBT_TARGET_PATH: /tmp/dbt/target
@@ -61,6 +62,10 @@ x-airflow-common: &airflow-common
     # The whole repo, read-only, so `make simulate` / `make load` run the
     # code you are editing without rebuilding the image.
     - .:/opt/tripcart:ro
+    # dbt/ is the one writable folder (milestone 4): `dbt deps` saves
+    # package-lock.yml there, which you commit so every run gets the same
+    # package versions.
+    - ./dbt:/opt/tripcart/dbt
   depends_on: &airflow-common-depends-on
     airflow-db:
       condition: service_healthy
@@ -190,6 +195,10 @@ services:
   airflow-scheduler:
     <<: *airflow-common
     command: scheduler
+    # dbt docs (milestone 4): `make docs` serves the docs site from this
+    # container at http://localhost:8081
+    ports:
+      - "${DBT_DOCS_PORT:-8081}:8081"
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
       interval: 30s

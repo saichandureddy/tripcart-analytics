@@ -2,7 +2,7 @@ with orders as (
     select * from {{ref('int_shop_orders_enriched')}}
 ),
 fx as (
-    select * from {{ref('int_fx_rates_to_usd')}}
+    select * from {{ref('int_fx_rates_filled')}}
 ),
 final as (
     select orders.order_id as order_id,

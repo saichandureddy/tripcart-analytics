@@ -1,0 +1,26 @@
+snapshots:
+  - name: customers_snapshot
+    relation: source('tripcart_raw', 'app_customers')
+    config:
+      schema: snapshots
+      unique_key: customer_id
+      strategy: timestamp
+      updated_at: updated_at
+      dbt_valid_to_current: "'9999-12-31'::timestamptz"
+    data_tests:
+      - dbt_utils.mutually_exclusive_ranges:
+          arguments:
+            lower_bound_column: dbt_valid_from
+            upper_bound_column: dbt_valid_to
+            partition_by: customer_id
+            gaps: not_allowed
+    columns:
+      - name: dbt_scd_id
+        data_tests:
+          - unique
+          - not_null
+      - name: customer_id
+        data_tests:
+          - unique:
+              config:
+                where: "dbt_valid_to = '9999-12-31'"

@@ -4,6 +4,11 @@ sources:
   - name: tripcart_raw        # the name you'll use in source('...', '...')
     schema: raw               # the real schema in Postgres
     description: Data exactly as the loaders landed it.
+    config:
+      loaded_at_field:  _loaded_at
+      freshness:
+        warn_after: {count: 1, period:  day}
+        error_after:  {count:3, period: day}
     tables:
       - name: app_customers
         description: Customers copied from the app database. One row per one customer made in the app.
