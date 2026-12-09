@@ -195,6 +195,10 @@ services:
   airflow-scheduler:
     <<: *airflow-common
     command: scheduler
+    # dbt docs (milestone 4): `make docs` serves the docs site from this
+    # container at http://localhost:8081
+    ports:
+      - "${DBT_DOCS_PORT:-8081}:8081"
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
       interval: 30s

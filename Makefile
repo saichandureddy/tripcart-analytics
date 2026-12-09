@@ -3,7 +3,7 @@
 # command yourself (see README).
 
 .DEFAULT_GOAL := help
-.PHONY: help env build up down restart ps logs check psql-app psql-dwh clean simulate load status test dbt
+.PHONY: help env build up down restart ps logs check psql-app psql-dwh clean simulate load status test dbt docs
 
 help: ## List the available commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -62,6 +62,10 @@ cmd ?= --help
 
 dbt: ## Run a dbt command, e.g. make dbt cmd=debug
 	$(DBT) $(cmd)
+
+docs: ## Build the dbt docs site and serve it at http://localhost:8081 (Ctrl+C to stop)
+	$(DBT) docs generate
+	$(DBT) docs serve --host 0.0.0.0 --port 8081 --no-browser
 
 clean: ## Stop everything and DELETE all data volumes (fresh start)
 	docker compose down -v --remove-orphans
