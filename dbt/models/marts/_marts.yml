@@ -2,18 +2,42 @@ version: 2
 
 models:
   - name: dim_customers
+    description: >
+      One row per real person (customer). Duplicate accounts that share an
+      email are removed, so only the master account is kept. Shows the
+      customer's details as they are today (SCD type 1); for history, use
+      customers_snapshot.
     columns:
       - name: customer_id
+        description: "Primary key. The master customer id that every fact table joins on."
         data_tests:
           - unique
           - not_null
+      - name: email
+        description: "Email address, cleaned to lower case with spaces trimmed."
+      - name: loyalty_tier
+        description: "Current loyalty tier (basic, silver or gold). For the tier at a past date, see fct_bookings.loyalty_tier_at_booking."
+      - name: home_airport
+        description: "Airport code the customer usually flies from."
+      - name: marketing_opt_in
+        description: "True if the customer agreed to receive marketing emails."
+      - name: signed_up_at
+        description: "When the customer created their account (created_at in the app)."
+
   - name: fct_shop_orders
+    description: >
+      One row per travel shop order. Money is kept in the order's own currency
+      (order_total) and converted to USD (*_usd columns) with the FX rate of
+      the order date, carried forward from the latest available day if that
+      date's rate was missing.
     columns:
       - name: order_id
+        description: "Primary key. One row per shop order."
         data_tests:
           - unique
           - not_null
       - name: customer_id
+        description: "Master customer id after deduplication. Joins to dim_customers."
         data_tests:
           - not_null
           - relationships:
@@ -21,37 +45,74 @@ models:
                 to: ref('dim_customers')
                 field: customer_id
       - name: order_date
+        description: "Date the order was placed. Joins to dim_date."
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_date')
                 field: date_day
+      - name: total_line_items
+        description: "Number of lines (different products) in the order."
+      - name: order_total
+        description: "Amount the customer paid, in currency_code: items minus discount plus shipping."
       - name: order_total_usd
+        description: "order_total converted to USD at the order date's rate. Use this for revenue reporting."
         data_tests:
           - not_null
+
   - name: dim_products
+    description: >
+      One row per product in the travel shop catalog, as it is today.
+      Price history lives in products_snapshot.
     columns:
       - name: product_id
+        description: "Primary key (the app's surrogate id)."
         data_tests:
           - unique
           - not_null
+      - name: sku
+        description: "Natural business key printed on the product (stock keeping unit)."
+      - name: catalog_price_eur
+        description: >
+          Current list price in EUR. Kept in EUR on purpose: the price actually
+          paid (in the order's currency and USD) is in fct_order_items.
+      - name: is_active
+        description: "False if the product is no longer sold."
+
   - name: dim_date
+    description: >
+      One row per calendar day from 2026-01-01 to 2027-12-31. Every fact joins
+      to it on a *_date column, so reports can group by month, quarter,
+      weekday and so on.
     columns:
       - name: date_day
+        description: "The calendar date. Primary key."
         data_tests:
           - unique
           - not_null
+      - name: day_of_week_number
+        description: "0 = Sunday through 6 = Saturday (Postgres DOW convention)."
+      - name: is_weekend
+        description: "True for Saturday and Sunday."
+
   - name: fct_order_items
+    description: >
+      One row per line in a shop order (one product within one order). Use
+      this table for product questions such as top sellers; use
+      fct_shop_orders for order-level totals.
     columns:
       - name: order_item_id
+        description: "Primary key, built as order_id || '-' || line_no."
         data_tests:
           - unique
           - not_null
       - name: line_no
+        description: "Position of the line within its order (1, 2, 3...)."
         data_tests:
           - not_null
       - name: customer_id
+        description: "Master customer id, copied from the parent order. Joins to dim_customers."
         data_tests:
           - not_null
           - relationships:
@@ -59,6 +120,7 @@ models:
                 to: ref('dim_customers')
                 field: customer_id
       - name: order_id
+        description: "The parent order. Joins to fct_shop_orders."
         data_tests:
           - not_null
           - relationships:
@@ -66,6 +128,7 @@ models:
                 to: ref('fct_shop_orders')
                 field:  order_id
       - name: product_id
+        description: "The product sold. Joins to dim_products."
         data_tests:
           - not_null
           - relationships:
@@ -73,22 +136,36 @@ models:
                 to: ref('dim_products')
                 field: product_id
       - name: order_date
+        description: "Date of the parent order. Joins to dim_date."
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_date')
                 field:  date_day
+      - name: line_total
+        description: "quantity x unit_price minus discount (0 if no discount), in the order's currency."
       - name: line_total_usd
+        description: "line_total converted to USD at the order date's rate."
         data_tests:
           - not_null
+
   - name: fct_bookings
+    description: >
+      One row per trip booking (flight or hotel) made on TripCart, including
+      cancelled ones. Money is shown in the booking's own currency and in USD,
+      converted with the FX rate of the booking date (carried forward from the
+      latest available day if that date's rate was missing).
     columns:
       - name: booking_id
+        description: "Primary key. One row per booking, taken from the app database."
         data_tests:
           - unique
           - not_null
       - name: customer_id
+        description: >
+          The master customer id after deduplication, so bookings made from a
+          duplicate account roll up to the same person. Joins to dim_customers.
         data_tests:
           - not_null
           - relationships:
@@ -96,6 +173,7 @@ models:
                 to: ref('dim_customers')
                 field: customer_id
       - name: booking_date
+        description: "Date the booking was made (from booked_at). The main date for reporting; joins to dim_date."
         data_tests:
           - not_null
           - relationships:
@@ -103,12 +181,14 @@ models:
                 to: ref('dim_date')
                 field:  date_day
       - name: cancelled_date
+        description: "Date the booking was cancelled. Empty (null) if the booking was never cancelled."
         data_tests:
           - relationships:
               arguments:
                 to: ref('dim_date')
                 field:  date_day
       - name: travel_start_date
+        description: "First day of the trip (flight departure or hotel check-in)."
         data_tests:
           - not_null
           - relationships:
@@ -116,28 +196,55 @@ models:
                 to: ref('dim_date')
                 field:  date_day
       - name: travel_end_date
+        description: "Last day of the trip (return flight or hotel check-out)."
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_date')
                 field:  date_day
+      - name: booking_status
+        description: >
+          Where the booking is in its life cycle: confirmed (booked, trip not
+          finished yet), completed (trip end date has passed) or cancelled.
+      - name: is_cancelled
+        description: "True if the booking has a cancellation date."
       - name: total_booking_amount_usd
+        description: >
+          Booking total converted to USD using the rate on booking_date.
+          The original amount and currency are in total_booking_amount and
+          currency_code.
         data_tests:
           - not_null
       - name: loyalty_tier_at_booking
+        description: >
+          The customer's loyalty tier at the moment of booking (from
+          customers_snapshot), not their tier today. 'unknown' means the
+          booking happened before snapshots started, so that history was
+          never captured.
         data_tests:
           - not_null
           - accepted_values:
               arguments:
-                values: ['basic', 'silver', 'gold', 'unknown']  
+                values: ['basic', 'silver', 'gold', 'unknown']
+
   - name: fct_payments
+    description: >
+      One row per payment event: a charge or a refund, successful or failed.
+      Each payment belongs to exactly one booking or one shop order, so one
+      booking can have several rows (for example a failed charge, a
+      successful charge and a refund). Sum signed_amount_usd where
+      is_successful to get net cash collected.
     columns:
       - name: payment_id
+        description: "Primary key. One row per payment attempt."
         data_tests:
           - unique
           - not_null
+      - name: payment_for
+        description: "'booking' if the payment is for a trip booking, 'shop_order' if it is for a shop order."
       - name: customer_id
+        description: "Master customer id, found through the parent booking or order. Joins to dim_customers."
         data_tests:
           - not_null
           - relationships:
@@ -145,32 +252,54 @@ models:
                 to: ref('dim_customers')
                 field:  customer_id
       - name: payment_date
+        description: "Date the payment was made. Joins to dim_date."
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_date')
                 field:  date_day
+      - name: is_successful
+        description: "True if payment_status is 'succeeded'. Failed attempts moved no money."
+      - name: signed_amount
+        description: "payment_amount with refunds made negative, so a plain sum gives net money in."
       - name: signed_amount_usd
+        description: "signed_amount converted to USD at the payment date's rate."
         data_tests:
           - not_null
+
   - name: fct_sessions
+    description: >
+      One row per website or app visit (session), built from clickstream
+      events. Shows what happened in the visit (views, add to carts,
+      checkouts) and whether it ended in a purchase. Anonymous visitors have
+      no customer_id.
     columns:
       - name: session_id
+        description: "Primary key. One row per session."
         data_tests:
           - unique
           - not_null
       - name: customer_id
+        description: >
+          Master customer id if the visitor was logged in; null for anonymous
+          sessions (that is why there is no not_null test). Joins to dim_customers.
         data_tests:
           - relationships:
               arguments:
                 to: ref('dim_customers')
                 field:  customer_id
       - name: session_date
+        description: "Date the session started. Joins to dim_date."
         data_tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_date')
                 field: date_day
-      
+      - name: session_duration_seconds
+        description: "Seconds between the first and last event in the session (0 for a one-event visit)."
+      - name: has_purchase
+        description: "True if the session included a purchase event. Use it for conversion rate."
+      - name: is_logged_in
+        description: "True if a known customer was logged in during the session."
