@@ -3,12 +3,57 @@
 An end-to-end analytics pipeline for **TripCart**, a fictional online travel
 company that sells trips (hotels and flights) and travel gear from one website.
 Data is extracted from an operational database, website clickstream files and
-a currency API, loaded into a Postgres warehouse, modelled with dbt into a star
-schema, orchestrated with Airflow, and served to Power BI.
+a currency API, loaded into a Postgres warehouse, modelled with dbt into a
+tested star schema, and (next) orchestrated with Airflow and served to Power BI.
 
-> **Status:** milestone 2 of 7. The platform runs, the simulator generates
-> TripCart's data, and three loaders land it in the warehouse's `raw` schema.
-> dbt models arrive in milestone 3 (see [Roadmap](#roadmap)).
+> **Status:** milestones 1 to 4 of 7 are done. The platform runs in Docker,
+> three incremental loaders land the data in `raw`, and dbt turns it into a
+> tested star schema with SCD Type 2 snapshots and an incremental clickstream
+> model. Airflow orchestration, a Power BI dashboard and CI are in progress
+> (see [Roadmap](#roadmap)).
+
+## What's built so far
+
+- **Ingestion (Python):** three loaders that only load what is new. App tables
+  use an `updated_at` watermark and upsert on the primary key, click files are
+  tracked by name, and FX rates come from a live REST API with retries. Data
+  and watermark are written in one transaction, so a rerun adds 0 rows. 20
+  pytest tests cover reruns, updates, schema drift, failed loads and API timeouts.
+- **Transformation (dbt Core on Postgres):** 21 models in three layers
+  (staging, intermediate, marts) and a star schema of 3 dimensions and 5 fact
+  tables. All money is converted to USD at the transaction date.
+- **Data quality:** `dbt build` passes 184 nodes (models, snapshots and data
+  tests): keys, relationships between facts and dimensions, accepted values,
+  business rules such as "a payment belongs to exactly one booking or order",
+  plus source freshness checks.
+- **History and scale:** SCD Type 2 snapshots of customers and products, used
+  for a point-in-time join (a booking gets the customer's loyalty tier *at the
+  time it was made*). The clickstream model is incremental, so a daily run only
+  processes new events.
+- **Documentation:** every mart and its columns are described, and `make docs`
+  serves the dbt docs site with the lineage graph.
+
+### Numbers from the warehouse
+
+From the build at the end of milestone 3 (the counts grow each time the
+simulator runs):
+
+| What | Count |
+|---|---|
+| Raw click events → unique after dedup | 261,343 → 258,723 |
+| Web sessions (`fct_sessions`) | 100,768, about 10% with a purchase, 42% logged in |
+| Customers (`dim_customers`) | 2,607, after merging 16 duplicate sign-ups |
+| Trip bookings (`fct_bookings`) | 4,128, of which 732 cancelled |
+| Shop orders / order lines | 6,151 / 10,319 |
+| Payments, incl. refunds (`fct_payments`) | 11,167 |
+
+### A finding from reconciling payments
+
+305 bookings had no successful charge. Before calling that a bug, I traced
+them: 143 were cancelled before payment was taken, and 162 are upcoming
+"pay later" trips that are charged 7 days before travel. No completed trip is
+unpaid, and every one of the 589 paid cancellations was refunded. The marts
+now make that check a single query.
 
 ## Architecture
 
@@ -24,6 +69,9 @@ schema, orchestrated with Airflow, and served to Power BI.
  │ FX rates REST API  │──┘                                               │ the models in place
  └────────────────────┘
 ```
+
+Today the loaders and dbt are run with `make` commands. Milestone 5 moves
+them into an Airflow DAG, with dbt run through Astronomer Cosmos.
 
 ## What runs locally
 
@@ -185,6 +233,38 @@ column appears in raw, a failed load leaves nothing half-written, and the FX
 loader survives timeouts. They run against throwaway databases, so your data
 is never touched.
 
+## Transform with dbt
+
+dbt runs inside the Airflow image (dbt Core 1.x with the Postgres adapter).
+After `make load`:
+
+```bash
+make dbt cmd="build"   # run every model and snapshot, and every test, in dependency order
+make docs              # build the docs site and open it at http://localhost:8081
+```
+
+### The layers
+
+| Layer | Schema | What happens there |
+|---|---|---|
+| Staging (8 views) | `staging` | One model per source table: rename, cast, clean emails and phone numbers, read the JSON click events, handle the `currency` → `currency_code` drift, drop duplicate events |
+| Intermediate (5 views) | `intermediate` | Merge duplicate customers, build sessions from click events, total up orders, turn EUR-based FX rates into USD rates and carry the last known rate forward on days the API has none yet |
+| Marts (8 tables) | `marts` | The star schema: `dim_customers`, `dim_products`, `dim_date`; `fct_bookings`, `fct_shop_orders`, `fct_order_items`, `fct_payments`, `fct_sessions` |
+| Snapshots | `snapshots` | `customers_snapshot` and `products_snapshot`, SCD Type 2 history of loyalty tier, contact details and prices |
+
+A few design choices worth knowing:
+
+- **Facts start from their grain table and LEFT JOIN the lookups**, so a
+  missing customer or FX rate shows up in a test instead of silently dropping rows.
+- **Reporting currency is USD.** Product list prices stay in EUR in
+  `dim_products`; amounts are converted in the facts at the rate of the
+  transaction date, with a flag when a carried-forward rate was used.
+- **`stg_clickstream_events` is incremental:** each run only reads rows loaded
+  after the newest one already in the table, and skips event ids it has
+  already seen (`not exists`, which was much faster than `not in`).
+- **Bookings before the first snapshot get loyalty tier `unknown`** rather than
+  a guessed value.
+
 ## Everyday commands
 
 Run `make` on its own to list these.
@@ -202,7 +282,9 @@ Run `make` on its own to list these.
 | `make load` | Run the three loaders into `raw` | `docker compose exec airflow-scheduler python -m ingestion all` |
 | `make status` | Row counts, watermarks and recent loader runs | `... python -m ingestion status` |
 | `make test` | Run the tests | `... python -m pytest` |
+| `make dbt cmd=build` | Build and test every dbt model and snapshot | `... dbt build` |
 | `make dbt cmd=debug` | Run any dbt command (here: check the connection) | `... dbt debug` |
+| `make docs` | Build the dbt docs and serve them at http://localhost:8081 | `... dbt docs generate` and `dbt docs serve` |
 | `make clean` | Stop and **delete all data** for a fresh start | `docker compose down -v` |
 
 ## Troubleshooting
@@ -239,6 +321,12 @@ tripcart-analytics/
 │   └── reference/            # product catalog
 ├── ingestion/                # one loader per source, writing to the raw schema
 ├── tests/                    # pytest tests for the loaders and simulator
+├── dbt/
+│   ├── models/staging/       # one cleaned view per source table, plus sources and freshness
+│   ├── models/intermediate/  # dedup, sessions, order totals, FX rates in USD
+│   ├── models/marts/         # star schema: dimensions and facts, with tests and docs
+│   ├── snapshots/            # SCD Type 2 history of customers and products
+│   └── tests/                # custom (singular) data tests
 ├── airflow/
 │   ├── Dockerfile            # official Airflow image + dbt in its own virtualenv
 │   └── dags/                 # pipeline definitions (DAGs)
@@ -251,9 +339,9 @@ tripcart-analytics/
 
 1. **Local platform** (done): Docker Compose with app Postgres,
    warehouse Postgres, MinIO and Airflow
-2. **Data simulator and Python loaders** into the `raw` schema (this milestone)
-3. dbt staging, intermediate and marts models
-4. Data quality tests, snapshots and incremental models
-5. Airflow DAG running ingestion and dbt through Astronomer Cosmos
-6. CI/CD with GitHub Actions and dbt docs on GitHub Pages
-7. Power BI dashboard and Databricks port
+2. **Data simulator and Python loaders** into the `raw` schema (done)
+3. **dbt staging, intermediate and marts models** (done)
+4. **Data quality tests, snapshots, incremental models and docs** (done)
+5. Airflow DAG running ingestion and dbt through Astronomer Cosmos (next)
+6. Power BI dashboard on the marts
+7. CI with GitHub Actions and the final write-up
