@@ -9,6 +9,7 @@ RAW_DATA = Asset("tripcart_raw")
 @dag(
     schedule="@daily",
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
+    default_args={"retries": 2, "retry_delay": pendulum.duration(minutes=5)},
     catchup=False,
     tags=["tripcart", "ingest"],
 )
@@ -23,5 +24,6 @@ def tripcart_ingest():
         return "cd /opt/tripcart && /opt/tripcart-venv/bin/python -m ingestion all"
 
     simulate() >> load()
-    
+
+
 tripcart_ingest()

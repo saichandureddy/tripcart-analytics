@@ -16,6 +16,7 @@ profile_config = ProfileConfig(
 tripcart_dbt = DbtDag(
     dag_id="tripcart_dbt",
     project_config=ProjectConfig(DBT_PROJECT_DIR),
+    default_args={"retries": 2, "retry_delay": pendulum.duration(minutes=5)},
     profile_config=profile_config,
     render_config=RenderConfig(should_detach_multiple_parents_tests=True),
     execution_config=ExecutionConfig(
@@ -25,5 +26,6 @@ tripcart_dbt = DbtDag(
     schedule=[Asset("tripcart_raw")],
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
+    max_active_runs=1,
     tags=["tripcart", "dbt"],
 )
