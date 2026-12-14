@@ -1,6 +1,7 @@
 """Transform: run the TripCart dbt project, one Airflow task per dbt model."""
 
 import pendulum
+from airflow.sdk import Asset
 from cosmos import DbtDag, ExecutionConfig, ProfileConfig, ProjectConfig, RenderConfig
 from cosmos.constants import TestIndirectSelection
 
@@ -21,7 +22,7 @@ tripcart_dbt = DbtDag(
         dbt_executable_path="/opt/tripcart-venv/bin/dbt",
         test_indirect_selection=TestIndirectSelection.CAUTIOUS,
     ),
-    schedule=None,
+    schedule=[Asset("tripcart_raw")],
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
     tags=["tripcart", "dbt"],
