@@ -4,13 +4,13 @@ An end-to-end analytics pipeline for **TripCart**, a fictional online travel
 company that sells trips (hotels and flights) and travel gear from one website.
 Data is extracted from an operational database, website clickstream files and
 a currency API, loaded into a Postgres warehouse, modelled with dbt into a
-tested star schema, and (next) orchestrated with Airflow and served to Power BI.
+tested star schema, orchestrated daily with Airflow, and (next) served to Power BI.
 
-> **Status:** milestones 1 to 4 of 7 are done. The platform runs in Docker,
+> **Status:** milestones 1 to 5 of 7 are done. The platform runs in Docker,
 > three incremental loaders land the data in `raw`, and dbt turns it into a
 > tested star schema with SCD Type 2 snapshots and an incremental clickstream
-> model. Airflow orchestration, a Power BI dashboard and CI are in progress
-> (see [Roadmap](#roadmap)).
+> model. Airflow runs the whole pipeline every day, with dbt triggered by the
+> data itself. A Power BI dashboard and CI are next (see [Roadmap](#roadmap)).
 
 ## What's built so far
 
@@ -30,6 +30,12 @@ tested star schema, and (next) orchestrated with Airflow and served to Power BI.
   for a point-in-time join (a booking gets the customer's loyalty tier *at the
   time it was made*). The clickstream model is incremental, so a daily run only
   processes new events.
+- **Orchestration (Airflow 3 + Astronomer Cosmos):** a daily ingest DAG runs
+  the simulator and the loaders. When loading succeeds it updates a data
+  Asset, which triggers the dbt DAG (data-aware scheduling, no fixed times).
+  Cosmos turns every dbt model and snapshot into its own run-then-test task,
+  so a failed test stops only the models downstream of it and the marts keep
+  the last good data. Tasks retry twice, and dbt runs never overlap.
 - **Documentation:** every mart and its columns are described, and `make docs`
   serves the dbt docs site with the lineage graph.
 
@@ -70,8 +76,9 @@ now make that check a single query.
  └────────────────────┘
 ```
 
-Today the loaders and dbt are run with `make` commands. Milestone 5 moves
-them into an Airflow DAG, with dbt run through Astronomer Cosmos.
+Airflow runs the loaders and then dbt every day (see
+[Orchestrate with Airflow](#orchestrate-with-airflow)). The `make` commands
+still work for running a single step by hand.
 
 ## What runs locally
 
@@ -265,6 +272,46 @@ A few design choices worth knowing:
 - **Bookings before the first snapshot get loyalty tier `unknown`** rather than
   a guessed value.
 
+## Orchestrate with Airflow
+
+Two DAGs in `airflow/dags/` run the pipeline without anyone typing a command:
+
+```
+ every day 00:00 UTC
+        │
+        ▼
+ tripcart_ingest:  simulate ──▶ load ──(updates Asset "tripcart_raw")──▶ tripcart_dbt
+                                                                         21 models + 2 snapshots,
+                                                                         each run, then tested
+```
+
+| DAG | Schedule | What it does |
+|---|---|---|
+| `tripcart_ingest` | `@daily` | `simulate` generates new activity, then `load` runs the three loaders. `load` declares the `tripcart_raw` Asset as its output. |
+| `tripcart_dbt` | the `tripcart_raw` Asset | Built with Astronomer Cosmos from the dbt project: one task group per model or snapshot (run, then test), 66 tasks in about 7 minutes |
+| `platform_smoke_test` | manual | Checks that Airflow can reach every service |
+
+To try it: open http://localhost:8080, switch on both DAGs, and press ▶ on
+`tripcart_ingest`. When `load` finishes, `tripcart_dbt` starts by itself with
+Run Type *Asset Triggered*.
+
+Design choices:
+
+- **Data-aware scheduling.** dbt waits for the data, not for a clock, so it
+  never runs on a half-finished load.
+- **Run, then test, per model.** A failed test marks everything downstream
+  `upstream_failed`, so bad data never reaches the marts.
+- **Tests with two parents get their own task.** A relationships test between
+  two models waits for both. Without this, a test ran while Postgres had
+  dropped a dependent view during a rebuild (`relation does not exist`).
+  Cosmos settings: `should_detach_multiple_parents_tests=True` and
+  `TestIndirectSelection.CAUTIOUS`.
+- **Retries and no overlap.** Every task retries twice, 5 minutes apart, and
+  `max_active_runs=1` stops two dbt runs from rebuilding the same views at once.
+- **Trade-off:** one task per model gives clear failures and retries per
+  model, at the cost of starting a dbt process per task (about 7 minutes
+  against one `dbt build`).
+
 ## Everyday commands
 
 Run `make` on its own to list these.
@@ -303,6 +350,11 @@ Run `make` on its own to list these.
 - **Airflow is slow or containers get killed:** give WSL more memory (step 1.4).
 - **`make simulate` says `service "airflow-scheduler" is not running`:** start
   the platform first with `make up`.
+- **A DAG doesn't appear in the Airflow UI:** look for a red *import error*
+  banner at the top of the DAG list, which shows the Python error. The dbt DAG
+  can take a minute or two to appear, because Cosmos reads the dbt project first.
+- **`tripcart_dbt` never starts after ingest:** check that the DAG is switched
+  on and that both files use exactly the same Asset name, `tripcart_raw`.
 - **The `fx` loader fails:** it needs internet access to reach
   api.frankfurter.dev. The other two loaders still run. `make status` and the
   `error` column of `meta.load_runs` show what went wrong; just run `make load`
@@ -328,8 +380,8 @@ tripcart-analytics/
 │   ├── snapshots/            # SCD Type 2 history of customers and products
 │   └── tests/                # custom (singular) data tests
 ├── airflow/
-│   ├── Dockerfile            # official Airflow image + dbt in its own virtualenv
-│   └── dags/                 # pipeline definitions (DAGs)
+│   ├── Dockerfile            # official Airflow image + Cosmos; dbt in its own virtualenv
+│   └── dags/                 # tripcart_ingest, tripcart_dbt (Cosmos), platform_smoke_test
 ├── warehouse/init/           # SQL that creates the warehouse schemas on first start
 ├── scripts/                  # make env and make check
 └── docs/decisions.md         # why each tool and setting was chosen
@@ -342,6 +394,6 @@ tripcart-analytics/
 2. **Data simulator and Python loaders** into the `raw` schema (done)
 3. **dbt staging, intermediate and marts models** (done)
 4. **Data quality tests, snapshots, incremental models and docs** (done)
-5. Airflow DAG running ingestion and dbt through Astronomer Cosmos (next)
-6. Power BI dashboard on the marts
+5. **Airflow DAGs running ingestion and dbt through Astronomer Cosmos** (done)
+6. Power BI dashboard on the marts (next)
 7. CI with GitHub Actions and the final write-up
